@@ -1,6 +1,7 @@
 {
+  "$schema": "./node_modules/@effect/tsgo/schema.json",
   "compilerOptions": {
-    "target": "esnext",
+    "target": "ES2022",
     "lib": ["es2023"],
     "moduleDetection": "force",
     "module": "nodenext",
@@ -8,13 +9,24 @@
     "resolveJsonModule": true,
     "types": ["node"],
     "strict": true,
+    "exactOptionalPropertyTypes": true,
     "noUnusedLocals": true,
+    "noImplicitOverride": true,
     "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": true,
     "esModuleInterop": true,
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
-    "skipLibCheck": true
-  }
+    "skipLibCheck": true,
+    "plugins": [
+      {
+        "name": "@effect/language-service"
+      }
+    ]
+  },
+  "include": ["src/**/*.ts", "tests/**/*.ts"]
 }

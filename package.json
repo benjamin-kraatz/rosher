@@ -18,11 +18,16 @@
     "build": "vp pack",
     "dev": "vp pack --watch",
     "test": "vp test",
-    "check": "vp check",
+    "check": "vp check src tests vite.config.ts",
+    "effect:check": "effect-tsgo diagnostics --project tsconfig.json",
     "prepublishOnly": "vp run build",
-    "prepare": "vp config"
+    "prepare": "vp config && effect-tsgo patch --typescript"
+  },
+  "dependencies": {
+    "effect": "^4.0.0-rc.112"
   },
   "devDependencies": {
+    "@effect/tsgo": "0.37.0",
     "@types/node": "^26.1.1",
     "bumpp": "^11.1.0",
     "typescript": "^7.0.2",
