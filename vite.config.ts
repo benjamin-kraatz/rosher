@@ -11,6 +11,7 @@ export default defineConfig({
     "*": "vp check --fix",
   },
   lint: {
+    ignorePatterns: ["**/routeTree.gen.ts"],
     plugins: ["typescript"],
     options: {
       typeAware: true,
@@ -23,5 +24,7 @@ export default defineConfig({
       },
     ],
   },
-  fmt: {},
+  fmt: {
+    ignorePatterns: ["**/routeTree.gen.ts"],
+  },
 });

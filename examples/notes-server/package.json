@@ -1,0 +1,19 @@
+{
+  "name": "@rosher/notes-server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy --minify",
+    "cf-typegen": "wrangler types --env-interface CloudflareBindings",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "hono": "^4.13.5"
+  },
+  "devDependencies": {
+    "typescript": "catalog:",
+    "wrangler": "^4.110.0"
+  }
+}
