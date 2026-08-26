@@ -5,4 +5,3 @@
 steps:
   - label: ":vite: CI"
     command: ./scripts/ci.sh
-
