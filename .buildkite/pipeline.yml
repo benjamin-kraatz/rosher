@@ -1,6 +1,8 @@
 # Origin/Buildkite should run this pipeline, not import
 # .github/workflows/ci.yml. Origin pull_request snapshots have no
 # payload.action, so the GitHub Actions compiler rejects that file.
+# scripts/ci.sh installs vp when it is missing (Buildkite linux-small).
 steps:
   - label: ":vite: CI"
     command: ./scripts/ci.sh
+
