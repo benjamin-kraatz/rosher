@@ -39,8 +39,8 @@ offline-to-cloud replication and restore.
 | `@rosher/core` | Shared schemas, errors, RPC protocol, service interfaces. `effect` only. |
 | `@rosher/client` | Local workspace orchestration and sync client. No storage or transport implementations. |
 | `@rosher/server` | Cloud-side accept, replicate, and restore. No storage or transport implementations. |
-| `@rosher/layers-client` | Optional batteries: memory, IndexedDB, later Expo SQLite, client transports. |
-| `@rosher/layers-server` | Optional batteries: memory, filesystem/SQL, HTTP/RPC server. |
+| `@rosher/layers-client` | Optional **client** layers (IndexedDB, later Expo SQLite, client transports). |
+| `@rosher/layers-server` | Optional **server** layers (filesystem/SQL, HTTP/RPC server). |
 
 If a type is needed on both sides, it belongs in `@rosher/core`. If it opens a
 socket, file, or database, it belongs in a layers package.
