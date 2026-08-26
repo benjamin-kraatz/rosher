@@ -12,6 +12,5 @@ if ! command -v vp >/dev/null 2>&1; then
   exit 127
 fi
 
-vp install
-vp lint
-vp test
+vp install --frozen-lockfile
+vp run ready

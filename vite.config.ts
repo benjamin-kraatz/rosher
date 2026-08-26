@@ -1,23 +1,27 @@
 import { defineConfig } from "vite-plus";
 
 export default defineConfig({
+  run: {
+    cache: true,
+  },
   test: {
-    include: ["tests/**/*.test.ts"],
+    include: ["packages/**/*.test.ts", "examples/**/*.test.ts"],
   },
   staged: {
     "*": "vp check --fix",
   },
-  pack: {
-    dts: {
-      tsgo: true,
-    },
-    exports: true,
-  },
   lint: {
+    plugins: ["typescript"],
     options: {
       typeAware: true,
       typeCheck: true,
     },
+    overrides: [
+      {
+        files: ["**/*.test.ts", "**/*.spec.ts"],
+        plugins: ["vitest"],
+      },
+    ],
   },
   fmt: {},
 });

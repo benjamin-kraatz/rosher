@@ -3,6 +3,10 @@
 > This repository is in planning. The notes below describe the intended
 > shape. Implementation has not started.
 
+The repo is a Vite+ monorepo. `packages/utils` (`@rosher/utils`) and
+`examples/website` are scaffolding only. The packages in the table below
+are not implemented yet.
+
 Offline-first data replication for Effect applications.
 
 rosher is a TypeScript SDK built on Effect v4. Applications keep a local
@@ -34,13 +38,13 @@ offline-to-cloud replication and restore.
 
 ## Packages
 
-| Package | Role |
-| --- | --- |
-| `@rosher/core` | Shared schemas, errors, RPC protocol, service interfaces. `effect` only. |
-| `@rosher/client` | Local workspace orchestration and sync client. No storage or transport implementations. |
-| `@rosher/server` | Cloud-side accept, replicate, and restore. No storage or transport implementations. |
-| `@rosher/layers-client` | Optional **client** layers (IndexedDB, later Expo SQLite, client transports). |
-| `@rosher/layers-server` | Optional **server** layers (filesystem/SQL, HTTP/RPC server). |
+| Package                 | Role                                                                                    |
+| ----------------------- | --------------------------------------------------------------------------------------- |
+| `@rosher/core`          | Shared schemas, errors, RPC protocol, service interfaces. `effect` only.                |
+| `@rosher/client`        | Local workspace orchestration and sync client. No storage or transport implementations. |
+| `@rosher/server`        | Cloud-side accept, replicate, and restore. No storage or transport implementations.     |
+| `@rosher/layers-client` | Optional **client** layers (IndexedDB, later Expo SQLite, client transports).           |
+| `@rosher/layers-server` | Optional **server** layers (filesystem/SQL, HTTP/RPC server).                           |
 
 If a type is needed on both sides, it belongs in `@rosher/core`. If it opens a
 socket, file, or database, it belongs in a layers package.

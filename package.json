@@ -1,41 +1,44 @@
 {
   "name": "rosher",
   "version": "0.0.0",
+  "private": true,
   "description": "Offline-first data replication for Effect applications.",
   "license": "MIT",
-  "files": [
-    "dist"
-  ],
+  "workspaces": {
+    "packages": [
+      "packages/*",
+      "apps/*",
+      "examples/*",
+      "tools/*"
+    ],
+    "catalog": {
+      "@effect/tsgo": "0.37.0",
+      "@types/node": "^26.1.1",
+      "effect": "^4.0.0-rc.112",
+      "typescript": "^7.0.2",
+      "vite": "npm:@voidzero-dev/vite-plus-core@0.3.0",
+      "vite-plus": "0.3.0"
+    }
+  },
   "type": "module",
-  "exports": {
-    ".": "./dist/index.mjs",
-    "./package.json": "./package.json"
-  },
-  "publishConfig": {
-    "access": "public"
-  },
   "scripts": {
-    "build": "vp pack",
-    "dev": "vp pack --watch",
-    "test": "vp test",
-    "check": "vp check src tests vite.config.ts",
+    "ready": "vp check && vp run -r test && vp run -r build",
+    "dev": "vp run @rosher/website#dev",
     "effect:check": "effect-tsgo diagnostics --project tsconfig.json",
-    "prepublishOnly": "vp run build",
     "prepare": "vp config && effect-tsgo patch --typescript"
   },
   "dependencies": {
-    "effect": "^4.0.0-rc.112"
+    "effect": "catalog:"
   },
   "devDependencies": {
-    "@effect/tsgo": "0.37.0",
-    "@types/node": "^26.1.1",
-    "bumpp": "^11.1.0",
-    "typescript": "^7.0.2",
-    "vite": "npm:@voidzero-dev/vite-plus-core@0.3.0",
-    "vite-plus": "^0.2.4"
+    "@effect/tsgo": "catalog:",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vite-plus": "catalog:"
   },
   "overrides": {
-    "vite": "npm:@voidzero-dev/vite-plus-core@0.3.0"
+    "vite": "catalog:"
   },
   "devEngines": {
     "packageManager": {
@@ -43,5 +46,8 @@
       "version": "1.4.0",
       "onFail": "download"
     }
+  },
+  "engines": {
+    "node": ">=22.18.0"
   }
 }
