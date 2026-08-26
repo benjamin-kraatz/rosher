@@ -40,3 +40,9 @@ Topics: quick-start, project-setup, tsconfig, basics, services-and-layers, data-
 
 Never guess at Effect patterns - check the guide first.
 <!-- effect-solutions:end -->
+
+## Commit Messages
+
+Always use Conventional Commits for commit messages, following the
+`type(scope): description` format when a scope is useful (for example,
+`feat(core): add workspace schema`).

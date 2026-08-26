@@ -1,5 +1,5 @@
 {
-  "name": "rosher",
+  "name": "@rosher/root",
   "version": "0.0.0",
   "private": true,
   "description": "Offline-first data replication for Effect applications.",
@@ -7,7 +7,6 @@
   "workspaces": {
     "packages": [
       "packages/*",
-      "apps/*",
       "examples/*",
       "tools/*"
     ],
@@ -23,7 +22,14 @@
   "type": "module",
   "scripts": {
     "ready": "vp check && vp run -r test && vp run -r build",
-    "dev": "vp run @rosher/website#dev",
+    "check": "vp check",
+    "build": "vp run -r build",
+    "dev:web": "vp run @rosher/notes-web#dev",
+    "dev:mobile": "vp run @rosher/notes-mobile#start",
+    "dev:server": "vp run @rosher/notes-server#dev",
+    "changeset": "changeset",
+    "changeset:status": "changeset status",
+    "changeset:version": "changeset version",
     "effect:check": "effect-tsgo diagnostics --project tsconfig.json",
     "prepare": "vp config && effect-tsgo patch --typescript"
   },
@@ -31,6 +37,7 @@
     "effect": "catalog:"
   },
   "devDependencies": {
+    "@changesets/cli": "^3.0.1",
     "@effect/tsgo": "catalog:",
     "@types/node": "catalog:",
     "typescript": "catalog:",

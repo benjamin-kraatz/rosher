@@ -1,0 +1,13 @@
+{
+  "expo": {
+    "scheme": "rosher-notes",
+    "userInterfaceStyle": "automatic",
+    "orientation": "default",
+    "web": {
+      "output": "static"
+    },
+    "plugins": ["expo-router", "expo-status-bar"],
+    "name": "Rosher Notes",
+    "slug": "rosher-notes"
+  }
+}

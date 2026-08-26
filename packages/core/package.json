@@ -1,0 +1,43 @@
+{
+  "name": "@rosher/core",
+  "version": "0.0.1",
+  "description": "Shared schemas, errors, RPC protocols, and service interfaces for rosher.",
+  "homepage": "https://github.com/benjamin-kraatz/rosher#readme",
+  "bugs": {
+    "url": "https://github.com/benjamin-kraatz/rosher/issues"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/benjamin-kraatz/rosher.git",
+    "directory": "packages/core"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "types": "./dist/index.d.mts",
+  "exports": {
+    ".": "./dist/index.mjs",
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "vp pack",
+    "dev": "vp pack --watch",
+    "test": "vp test",
+    "check": "vp check",
+    "prepublishOnly": "vp run build"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "effect": "catalog:",
+    "typescript": "catalog:",
+    "vite-plus": "catalog:"
+  },
+  "peerDependencies": {
+    "effect": ">=4.0.0-rc.112 <5"
+  }
+}
