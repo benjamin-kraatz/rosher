@@ -1,0 +1,20 @@
+---
+description: When pushing git, push to both origin (Cursor) and mirror (GitHub)
+alwaysApply: true
+---
+
+# Dual remote push
+
+This repo has two remotes. `origin` is Cursor Origin (`origin.cursor.com`). `mirror` is GitHub (`github.com/benjamin-kraatz/rosher`).
+
+When the user asks to push, or a requested workflow requires pushing (PR, share, publish), push the **same refs** to **both** remotes.
+
+```bash
+git push origin <ref>
+git push mirror <ref>
+```
+
+- Do not treat a successful `origin` push as done. Always follow with `mirror`.
+- Keep `origin` as the upstream. Never `git push -u mirror` and never change existing remotes.
+- If `mirror` is missing or a push fails, report which remote failed and the error. Do not skip the other remote.
+- Only push when the user asked to push or the workflow they requested requires it.
