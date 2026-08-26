@@ -46,3 +46,10 @@ Never guess at Effect patterns - check the guide first.
 Always use Conventional Commits for commit messages, following the
 `type(scope): description` format when a scope is useful (for example,
 `feat(core): add workspace schema`).
+
+## Pull Requests
+
+PRs must land on Cursor Origin (`origin.cursor.com`), not GitHub. Use the
+`origin` CLI (`origin pr create`, `origin pr view`, `origin pr merge`, and
+related `origin pr` commands). Do not open a GitHub PR (`gh pr create` or the
+GitHub UI) unless the user explicitly requests it.
