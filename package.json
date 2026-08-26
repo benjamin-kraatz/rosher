@@ -14,6 +14,8 @@
       "@effect/tsgo": "0.37.0",
       "@types/node": "^26.1.1",
       "effect": "^4.0.0-rc.112",
+      "react": "19.2.3",
+      "react-dom": "19.2.3",
       "typescript": "^7.0.2",
       "vite": "npm:@voidzero-dev/vite-plus-core@0.3.0",
       "vite-plus": "0.3.0"
@@ -24,6 +26,7 @@
     "ready": "vp check && vp run -r test && vp run -r build",
     "check": "vp check",
     "build": "vp run -r build",
+    "dev": "vp run --filter @rosher/notes-web --filter @rosher/notes-server --parallel dev",
     "dev:web": "vp run @rosher/notes-web#dev",
     "dev:mobile": "vp run @rosher/notes-mobile#start",
     "dev:server": "vp run @rosher/notes-server#dev",
