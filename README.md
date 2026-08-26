@@ -2,14 +2,14 @@
 
 Offline-first data replication for Effect applications.
 
-This repository is a scaffolded Vite+ monorepo. Its package boundaries,
-build tooling, and reference applications are ready for implementation, but
-rosher replication behavior has not been implemented yet.
+This repository is a scaffolded Vite+ monorepo. Package boundaries, build
+tooling, and reference applications are in place. Replication is not
+implemented yet.
 
-Applications will keep a local workspace, replicate it to a cloud service when
-they choose, and restore that data into another offline instance. Core, client,
-and server packages remain infrastructure-agnostic; storage, transport, and
-observability belong to application-provided or optional layers.
+The v1 architecture is locked in [docs/architecture.md](docs/architecture.md).
+The workspace is a SQLite database. Clients replicate row changes to an
+authority that sequences them. Transport and hosting stay replaceable.
+Storage is not storage-agnostic in v1.
 
 ## Requirements
 
@@ -32,8 +32,8 @@ vp install
 | `@rosher/core`          | Shared schemas, errors, RPC protocols, and service interfaces. |
 | `@rosher/client`        | Local workspace orchestration and synchronization client.      |
 | `@rosher/server`        | Cloud-side replication and restore orchestration.              |
-| `@rosher/layers-client` | Optional client storage and transport layers.                  |
-| `@rosher/layers-server` | Optional server storage and transport layers.                  |
+| `@rosher/layers-client` | SQLite drivers and client transports.                          |
+| `@rosher/layers-server` | SQLite drivers and server transports.                          |
 
 The intended dependency direction is:
 
@@ -109,11 +109,11 @@ An application using rosher should eventually be able to:
 - enable synchronization with a cloud service when connectivity is available;
 - make the synchronized workspace available to another machine or browser;
 - load replicated data into another offline-capable instance; and
-- provide its own compatible storage and communication implementations.
+- provide a SQLite connection and a transport.
 
-Client and server will communicate over Effect RPC. Services, Contexts, and
-Layers are the extension points. Custom protocols and OpenTelemetry remain
-compatible as long as the RPC contract is preserved.
+Client and server communicate over Effect RPC. Services, Contexts, and Layers
+are the extension points. The store is SQLite. Custom transports and
+OpenTelemetry remain compatible as long as the RPC contract is preserved.
 
 ## Current non-goal
 
