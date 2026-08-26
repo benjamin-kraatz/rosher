@@ -20,5 +20,4 @@ jobs:
         with:
           cache: true
 
-      - run: vp lint
-      - run: vp test
+      - run: ./scripts/ci.sh
