@@ -1,491 +1,284 @@
 # Rosher architecture
 
-This document is the v1 lock. Implementation starts only after this file is accepted.
-If code and this document disagree, this document wins until we change it on purpose.
+Rosher is a standalone sync SDK for Effect applications. Its job is narrow:
+keep a SQLite workspace available locally, send local changes to an authority
+when a connection exists, and bring another replica up to date later. Rosher
+does not know whether those rows describe notes, inventory, invoices, or
+something else. It has no dependency on the first application that adopts it.
 
-Rosher is a standalone sync SDK for Effect applications. It is not a product app,
-and it does not mention or depend on any specific consumer. The first real app
-that adopts it will teach us, but the protocol cannot know that app's domain.
+This document locks the v1 direction. We will not implement the sync kernel
+until it reads correctly.
 
-## What rosher is
+## The decision
 
-A client keeps a local SQLite database, works without a network, and when it
-chooses to, replicates that database to a cloud authority. Another client can
-restore the same workspace and keep it current as rows change.
+Rosher v1 requires SQLite. That is a deliberate narrowing of the earlier idea
+that storage should be completely abstract.
 
-The workspace is the SQLite database. Not a parallel document store. Not a
-canonical record table the app has to project into and out of.
+The reason is simple: an application already using SQLite should have one
+workspace, not a SQLite database plus a second record store that exists only
+for sync. As soon as an application has to translate database rows into
+"sync records" and then project those records back into the database, it has
+two sources of truth. That is where stale cursors, speculative heads, and
+read-back checks start to pile up.
 
-## What rosher is not
+SQLite remains the workspace. Rosher observes selected SQLite rows, records
+their changes, and applies remote changes back into those same tables.
 
-- Not a realtime multiplayer fabric. No presence, no live cursors, no
-  operation-transform. Clients sync when they pull or push.
-- Not a domain engine. No knowledge of orders, invoices, notes, or any other
-  product type. Payloads are rows in tables the app owns.
-- Not a CRDT library.
-- Not storage-agnostic in v1. The store is SQLite. Transport and hosting stay
-  replaceable.
-- Not an auth system. Workspace isolation is `WorkspaceId`. The app wraps RPC
-  with its own identity and permissions.
+This does not mean that live replicas exchange database files. Copying a `.db`
+file is excellent for backup and restore, especially between two native
+machines. It is not a multi-writer sync protocol. Two offline clients cannot
+merge by choosing one complete file, Cloudflare Durable Object SQLite cannot
+hand out a portable database image, and a browser's WASM SQLite file system is
+not a native SQLite file system.
 
-## The storage decision
+The wire protocol therefore exchanges a snapshot of rows when a replica needs
+to be initialized, then row changes while it stays current. Both use the same
+monotonic position, `LogSeq`. There is no independent snapshot reference and
+incremental cursor that must be kept in agreement.
 
-Earlier scaffolding said core, client, and server would have no storage
-opinion. That is the wrong v1 bet.
+Transport and hosting still stay open. An authority can run in a Cloudflare
+Durable Object, a Node service, or another SQLite-capable host. Desktop,
+mobile, and browser clients can use different SQLite drivers. Storage
+abstraction can return when a real consumer needs it, but it is not a v1
+constraint.
 
-If the app already lives in SQLite, and the sync engine speaks opaque records,
-the app must capture SQL writes, map them to records, ship them, then project
-them back into SQL. That dual representation is where sync stops feeling like
-the database and starts feeling like a second product. It is also where
-"I just pulled and a write still looks stale" comes from: the SQL row, the
-sync head, and the outbox disagree.
+## How a workspace moves
 
-So v1 requires SQLite.
+Every workspace has one authority. The authority is the sequencer: it assigns
+a new `LogSeq` to each accepted group of changes. A replica never invents a
+server sequence. It only remembers the highest sequence it has applied.
 
-- Desktop and mobile: a normal SQLite file.
-- Browser: SQLite compiled to WASM, usually on OPFS, or an online-only client
-  that talks to the authority and does not keep a replica. Both are valid.
-  Offline-first is not required on every host.
-- Server authority: SQLite. A Durable Object's built-in SQLite is a valid
-  host. So is a node process with a file. Rosher does not require Cloudflare.
-  It has to _run_ there.
+```mermaid
+sequenceDiagram
+  participant ReplicaA
+  participant Authority
+  participant ReplicaB
 
-Transport stays pluggable. HTTP, Effect RPC over stdio, a test harness: those
-are layers. Observability stays a layer. The database does not.
+  ReplicaA->>ReplicaA: Write rows in local SQLite
+  ReplicaA->>Authority: Push local change group
+  Authority-->>ReplicaA: Receipt at LogSeq 41
+  ReplicaB->>Authority: Pull since LogSeq 40
+  Authority-->>ReplicaB: Change group at LogSeq 41
+  ReplicaB->>ReplicaB: Apply rows to local SQLite
+```
 
-Full storage-agnosticism is a v2 question. IndexedDB, Postgres, or a custom
-KV store can wait until a consumer actually needs them.
+A new replica receives a snapshot at a particular sequence, say `LogSeq 40`.
+That snapshot means "these are the syncable tables after every change through
+40 has been applied." Once installed, the replica asks for changes after 40.
 
-### Replicating the SQLite file
+An existing replica normally receives only the missing change groups. If it is
+too far behind because the authority compacted the old part of the log, the
+authority gives it another snapshot. The client still has only one position to
+store and one rule to apply: rows in sequence order. A snapshot replaces the
+syncable rows at its advertised sequence. A change group inserts, updates, or
+deletes rows after that sequence.
 
-Shipping the `.db` bytes is the most honest backup story. One file. Open it.
-It works. For a same-engine pair (two native desktops, or a desktop backup
-restored later) it is the right artifact.
+## The application data boundary
 
-It is not a complete sync protocol.
+Rosher does not own an application's schema. The application registers tables
+with rosher and classifies each one as `syncable`, `local`, or `derived`.
 
-- Two clients writing offline need a way to merge row changes, not a way to
-  pick a winning file.
-- Cloudflare Durable Object SQLite does not hand you a portable `workspace.db`
-  image, and it does not load the SQLite session/changeset extension.
-- WASM SQLite uses a different VFS. File images are not a reliable wire format
-  across native, WASM, and Durable Objects.
+A syncable table contains business state that every replica should eventually
+share. A local table contains machine-specific data such as credentials, file
+paths, or UI preferences. A derived table contains anything the application
+can rebuild from syncable data, for example search indexes and dashboards.
+Rosher copies only the first class.
 
-So: the _database_ is the truth. The _wire_ is a consistent snapshot of
-syncable rows, then a log of row changes. A native layer may still copy the
-local file for backup. That copy is not how clients talk to the authority.
+There is intentionally no `mixed` class. When a table contains both business
+facts and device-only values, the application must split it before registering
+it. Synchronizing a hand-picked set of columns would make rosher a parallel
+schema for every application. That would lose the main advantage of choosing
+SQLite as the workspace.
 
-This is the honest middle. We keep the feeling that SQLite is the workspace.
-We do not pretend WAL-file shipping is multi-writer sync.
+Every syncable table needs a stable primary key. ULIDs and UUIDs are good
+defaults. Composite primary keys are fine. Reused integer row ids are not a
+safe sync identity.
 
-## Core model
-
-### Workspace
-
-A workspace has a `WorkspaceId` and one authority. The authority is the
-sequencer. It assigns a monotonic `LogSeq` (unsigned integer, starting at 0)
-to every accepted change group.
-
-Clients may write locally at any time. They do not assign `LogSeq`. They
-learn `LogSeq` from a push receipt or a pull.
-
-### Tables
-
-The app owns its schema. Rosher owns tables prefixed `rosher_`.
-
-The app registers tables into exactly one class:
-
-| Class      | Synced | Meaning                                                                               |
-| ---------- | ------ | ------------------------------------------------------------------------------------- |
-| `syncable` | yes    | Whole rows. Source of truth on every replica.                                         |
-| `local`    | no     | Device paths, credentials, UI state, host junk.                                       |
-| `derived`  | no     | Search indexes, dashboards, anything rebuildable. The app rebuilds these after apply. |
-
-There is no `mixed` class. If a current table has both syncable facts and
-local paths, the app splits it before registering. Rosher will not sync a
-subset of columns in v1. Column lists are how a sync engine becomes a second
-schema.
-
-A syncable table must have a stable primary key. Text keys (ULID, UUID) are
-the default. Recycled integer `rowid` values are forbidden as the sync
-identity. Composite primary keys are allowed. The key is part of the wire
-row identity: `(table, pk)`.
-
-### Rosher tables
-
-These live in the same database file as the app tables.
-
-- `rosher_meta`: `workspace_id`, `replica_id`, `applied_log_seq`, schema
-  generation, protocol version.
-- `rosher_outbox`: local change groups not yet accepted. Payload is the
-  changeset. Client-generated `change_group_id` and per-row `change_id` for
-  idempotency.
-- `rosher_log` (authority, optional on clients): accepted change groups
-  indexed by `log_seq`. Clients may keep a truncated prefix or none at all.
-  They only need `applied_log_seq` plus the materialized tables.
-- `rosher_tombstone`: optional physical delete log if the app wants soft
-  deletes as rows instead of SQL `DELETE`. v1 prefers SQL `DELETE` captured
-  as a delete op. Tombstone rows are not required if deletes are in the log.
-
-### Change
-
-A change is one row mutation:
+A rosher change remains generic:
 
 ```text
 Change {
-  changeId
   table
-  pk            // canonical encoding of the primary key
-  op            // insert | update | delete
-  after         // full row image for insert/update; absent on delete
+  primaryKey
+  operation   // insert | update | delete
+  row         // full row after insert or update; absent for delete
 }
 ```
 
-`after` is the whole row, column names to SQL values. No domain union. No
-expected revision on the row.
+Rosher sends whole rows, not domain operations. An application may still have
+a command such as reserving a unique number, freezing a legal document, or
+performing an approval. That command belongs to the application authority. It
+writes the resulting rows into SQLite, and rosher replicates those rows.
 
-A change group is the set of changes from one local SQLite transaction
-(bounded; see quotas). The authority assigns one `LogSeq` to the group.
+Rosher keeps its bookkeeping in the same database as the application's rows.
+`rosher_meta` records the workspace, replica, schema generation, and applied
+sequence. `rosher_outbox` holds local change groups until the authority
+acknowledges them. The authority also has `rosher_log`, the ordered history it
+uses to serve catch-up requests and create snapshots.
 
-### Snapshot
+## Pushes are acknowledged once
 
-A snapshot is the fold of the log at a `LogSeq`:
+A local SQLite transaction that touches syncable rows also writes its outbox
+entry in the same transaction. If the application transaction fails, there is
+no outbox entry. If it commits, the eventual sync work is durable.
 
-```text
-Snapshot {
-  workspaceId
-  logSeq
-  schemaGeneration
-  tables: [{ name, rows }]
-}
-```
-
-It contains every syncable table, not `local` or `derived`. It is labeled
-with the same `LogSeq` the log uses. There is no second cursor.
-
-Bootstrap and disaster restore use a snapshot. Catch-up uses groups with
-`log_seq > applied_log_seq`. Same apply function on the client: for each
-change, `INSERT`/`UPDATE`/`DELETE` the row. Applying a snapshot is "replace
-syncable tables with these rows, then set `applied_log_seq`."
-
-That is the whole seam. Do not add a bootstrap protocol that speaks a
-different position type than the log.
-
-## Protocol
-
-Effect RPC in `@rosher/core`. Two methods in v1. Paging arrives with the
-first large-workspace slice, as extra fields on the same methods, not as a
-second API.
-
-### `pushChanges`
+The client sends an outbox entry through `pushChanges`:
 
 ```text
 pushChanges({
-  workspaceId
-  replicaId
-  changeGroupId
-  baseLogSeq        // client's applied_log_seq before this group
-  changes           // 1..N
-}) -> PushReceipt {
-  logSeq            // assigned by authority
-  changeGroupId
-  replayed          // true if this changeGroupId was already accepted
+  workspaceId,
+  replicaId,
+  changeGroupId,
+  baseLogSeq,
+  changes
+}) -> {
+  logSeq,
+  changeGroupId,
+  replayed
 }
 ```
 
-`baseLogSeq` is not a compare-and-swap on the whole workspace. The authority
-does not reject a push because the client is behind. Behind is normal. The
-client is expected to pull independently.
+The authority first checks `changeGroupId`. If it has already accepted that
+group, it returns the original receipt with `replayed: true`. If not, it
+applies the changes to its SQLite workspace, stores the group in its log,
+assigns the next `LogSeq`, and returns the receipt.
 
-`baseLogSeq` exists so the authority can detect a replica that skipped
-forward (client claims 90, authority head is 40) and so later slices can
-offer an optional per-row `base` if an app wants check-and-set. v1 does not
-reject on a low `baseLogSeq`.
+The receipt is enough to acknowledge the client's own write. The client marks
+the outbox group delivered and moves on. It must not pull the same group back
+just to make a separate local head agree with the server. There is no separate
+head.
 
-Idempotency is `changeGroupId`. The same group sent twice returns the same
-`logSeq` and `replayed: true`. The authority does not apply it again.
+`baseLogSeq` reports the sequence the client had seen before making the local
+write. It is useful for diagnostics and leaves room for a later explicit
+compare-and-set API. It is not a whole-workspace precondition. A replica at
+40 may push while the authority is at 60. Being behind is normal, and that
+push becomes the next accepted change if the request is valid.
 
-The receipt is the ack. The client writes `applied_log_seq`, drops the
-outbox group, and does **not** pull the log to "make heads converge." If
-implementation later adds a pull after push, that is a bug unless the client
-had other replicas' changes to fetch.
+## Pulls use the same sequence
 
-### `pullRecords`
+The client asks the authority for data through `pullRecords`:
 
 ```text
-pullRecords({
-  workspaceId
-  replicaId
-  since             // applied_log_seq; 0 means "I have nothing"
-}) -> PullResult {
-  logSeq
-  kind              // "snapshot" | "changes"
-  snapshot?         // when kind is snapshot (empty replica, or gap, or compaction)
-  changes?          // when kind is changes: groups (since, logSeq]
+pullRecords({ workspaceId, replicaId, since }) -> {
+  logSeq,
+  kind,       // snapshot | changes
+  snapshot?,
+  changes?
 }
 ```
 
-The authority chooses snapshot vs changes. A new replica, a replica whose
-`since` is older than the retained log, or a replica at 0, gets a snapshot.
-A replica that is close to head gets changes.
+The authority chooses the smallest correct reply. A new replica receives a
+snapshot. A current replica receives the groups after `since`. A replica whose
+requested history has been compacted receives a snapshot again.
 
-The client apply path:
+Applying remote data is an ordinary SQLite transaction. The client applies
+changes in `LogSeq` order and only advances `appliedLogSeq` after the rows are
+written. If it sees a gap, it stops rather than guessing and requests a
+snapshot. Once remote rows are applied, the application rebuilds its derived
+tables. Rosher never synchronizes those projections.
 
-1. If snapshot: replace syncable tables in one transaction, set
-   `applied_log_seq`, rebuild `derived`.
-2. If changes: apply each group in `log_seq` order in one transaction per
-   group or one transaction for the page, set `applied_log_seq` to the last
-   applied group, rebuild `derived`.
-3. Never advance `applied_log_seq` past a group that failed to apply.
+## Conflict behavior
 
-Gaps are not skipped. If the client has 10 and the authority sends a group
-at 12 with no 11, the client throws and the next pull should request a
-snapshot.
+The v1 default is deterministic: the last change accepted by the authority
+wins for that row.
 
-### What is not in the protocol
+This means two replicas can edit different rows while both are offline, push
+later, and retain both edits. If they edit the same row, both pushes still
+succeed. The later accepted group becomes the row every replica eventually
+sees. One contested row never freezes the rest of the workspace.
 
-- Domain operation kinds
-- Per-entity `expectedRevision`
-- Speculative heads separate from the SQLite row
-- Mandatory read-back of accepted commits
-- Authorization epochs (apps can add their own token layer)
-- Conflict objects that freeze the workspace
+This is a deliberate trade-off. Last-write-wins is not suitable for every
+business action, which is why stronger actions stay outside rosher. An
+application command can enforce a unique number, legal immutability, or a
+state transition before it writes rows. Rosher will later gain optional
+per-row compare-and-set when an application needs it. It will be an explicit
+row-level operation, not an invisible global revision check.
 
-## Capture
+## Capturing SQLite changes
 
-The app writes SQL the way it already writes SQL. Rosher installs `AFTER
-INSERT/UPDATE/DELETE` triggers on registered `syncable` tables. The triggers
-append to a connection-local change buffer. On commit, rosher folds that
-buffer into one outbox group.
+V1 capture uses SQLite `AFTER INSERT`, `AFTER UPDATE`, and `AFTER DELETE`
+triggers on registered syncable tables. Triggers add the changed rows to the
+outbox as part of the application's transaction. They make capture proportional
+to the rows the application touched, not the size of the workspace.
 
-Triggers are the portable capture path. The SQLite session extension is a
-better primitive and we should use it where it exists, but Durable Object
-SQLite does not ship it, and we will not have two capture semantics. Triggers
-are v1. Session extension is an optimization behind the same outbox schema.
+The SQLite session extension may later optimize that mechanism on hosts that
+provide it. It cannot define v1 because Cloudflare Durable Object SQLite does
+not provide the extension. The outbox format must stay the same regardless of
+how a layer detects changes.
 
-Rules:
+Large imports are expected. Rosher will split the resulting captured changes
+into bounded groups for transport. It must never roll back an otherwise valid
+application import merely because one sync request would be too large.
 
-- Capture is proportional to the rows touched, not the table size.
-- A failed transaction rolls back app rows and outbox together.
-- Writes to `syncable` tables outside a rosher-aware connection are
-  undefined. Layers should fail closed where the driver can (authorizer,
-  wrapper, or documented "you must open through rosher").
-- `local` and `derived` tables have no triggers.
-- Bulk imports that touch tens of thousands of rows must be split across
-  change groups at a documented limit. A limit that rolls back the user's
-  whole import is a defect. The capture layer splits; the app transaction
-  still commits.
+## Large workspaces and schema changes
 
-## Apply
+Snapshot and change responses are paged when they exceed a transport limit.
+Snapshot pages are ordered by table and primary key, but all pages refer to the
+same `LogSeq`. Change pages are ordered by `LogSeq`. The authority can compact
+old log entries after retaining a snapshot at the same point. A client that is
+older than the retained log simply receives that snapshot.
 
-Apply is SQL. Insert writes the `after` image. Update writes the `after`
-image by primary key (upsert). Delete removes the row.
+Applications keep control of SQLite migrations. Rosher does not replicate DDL.
+Each compatible syncable schema has a generation number, recorded in
+`rosher_meta` and at the authority. A mismatch fails closed until the client or
+authority is upgraded. This is intentionally strict for v1. We can introduce
+additive schema compatibility only when we have a concrete reason and tests.
 
-Last accepted `LogSeq` for that `(table, pk)` wins. If two replicas update
-the same row, both pushes succeed. The later `LogSeq` is the row. The earlier
-replica learns on pull. No workspace-wide conflict state. No "stop replaying
-everyone else because one note collided."
+Large binary data also stays out of row changes. Rows can refer to a digest,
+size, and display name. A later artifact layer can upload and verify
+content-addressed bytes before the row that references them is accepted.
 
-If an app needs a unique invoice number or a legal freeze, that is an
-**application command** against whatever authority the app already has. The
-command writes the resulting rows into SQLite. Rosher replicates those rows.
-Rosher does not reserve numbers.
+## Packages and hosts
 
-## Client runtime
-
-`@rosher/client` orchestrates one SQLite connection.
-
-- `open(db, { workspaceId, replicaId, syncable, local, derived })`
-- `local` writes go through the same connection. Triggers fill the outbox.
-- `push()` sends the oldest outbox groups, applies receipts, stops on
-  transport failure, retries by `changeGroupId`.
-- `pull()` applies snapshot or changes, rebuilds derived via an app callback.
-- `status()`: `applied_log_seq`, outbox count, last successful sync time.
-
-Unacked local writes are visible in the local tables. That is ordinary
-SQLite. They are also in the outbox. There is no second "speculative
-revision" column that must match the server before the next write is legal.
-
-A second instance of the same app on the same file is one replica. A second
-machine is a second `replicaId` and a second file. After pull, its
-`applied_log_seq` matches the authority and its rows match the fold. The next
-local write does not need a revision token from the last pull. It is just
-another SQL write.
-
-## Server runtime
-
-`@rosher/server` is the sequencer.
-
-- One SQLite database per workspace (physical file, or one Durable Object).
-- Accept is serial. Durable Objects already serialize. Other hosts take a
-  write lock for accept.
-- Accept: verify schema generation is compatible, dedupe `changeGroupId`,
-  apply changes to materialized tables, append `rosher_log`, increment
-  `log_seq`, return the receipt.
-- Pull: if `since` is current, return empty changes at head. If `since` is
-  in the retained log, return groups. Otherwise return a snapshot.
-- Compaction: drop log groups below a watermark once a snapshot at that
-  watermark exists. Clients older than the watermark get a snapshot.
-
-The authority's materialized tables are the same syncable schema the clients
-use. Not a different canonical model.
-
-## Quotas and pages
-
-First implementation can use small fixtures. The types still name limits so
-we do not invent a second protocol later.
-
-- Change group: max 1000 changes (split above that).
-- Pull page: max 500 groups or a snapshot of max 500 rows per table page.
-  Snapshot paging uses `(table, pk)` cursors, still at one `logSeq`.
-- Request body: apps and layers enforce a byte cap. Exact numbers live in
-  code constants, not here, until we measure.
-
-## Schema generation
-
-The app migrates SQLite. Rosher does not ship app DDL.
-
-`rosher_meta.schema_generation` is an integer the app bumps when a
-**syncable** table is added, dropped, or has a column change that older
-replicas cannot ignore.
-
-- Newer client against older authority: push/pull fail with
-  `SchemaMismatch`. The app must upgrade the authority first.
-- Older client against newer authority: fail closed the same way. The app
-  must upgrade the client.
-- Additive columns with defaults may keep the generation if we later add a
-  compatibility matrix. v1 is fail-closed. Simpler, less clever.
-
-Rosher does not replicate `CREATE TABLE`. All replicas already know the
-schema, or they refuse.
-
-## Blobs
-
-PDFs, templates, and other bytes are not rows. v1 records may store
-`sha256`, `byte_length`, and a display name. The bytes move through an
-optional artifact layer: content-addressed put/get, verify digest, then
-commit the row.
-
-v1 of the protocol can ship without artifacts. The row fields are enough
-to keep the door open. Do not embed large blobs in `after` images.
-
-## Errors
-
-Tagged Effect errors, closed union:
-
-- `WorkspaceNotFound`
-- `InvalidChangeSet` (schema, empty group, bad pk)
-- `SchemaMismatch`
-- `QuotaExceeded`
-- `TransportFailure` (retryable flag)
-- `Unavailable` (optional retry-after)
-
-No `RevisionConflict` on a normal behind-client push. That error is how the
-stale-after-pull feeling gets a type. If we add per-row check-and-set later,
-it is a distinct `RowConflict { table, pk, serverLogSeq }` on that row only.
-
-## Packages
-
-```text
-@rosher/core            schemas, errors, RPC, table-class types
-@rosher/client          open, capture, outbox, push, pull, apply
-@rosher/server          accept, pull, snapshot, compaction
-@rosher/layers-client   better-sqlite3, wa-sqlite, in-memory SQLite, RPC client transport
-@rosher/layers-server   node SQLite, Durable Object SQLite, RPC server transport
-```
-
-Dependency direction stays:
+The package split remains useful, even though storage is no longer abstract.
+`@rosher/core` defines schemas, RPC, errors, and table registration. The
+client package captures local changes, maintains the outbox, pushes, pulls, and
+applies data. The server package sequences changes, serves snapshots, and
+compacts the log. SQLite drivers and transports live in the two layers
+packages.
 
 ```text
 core ← client ← layers-client
 core ← server ← layers-server
 ```
 
-`core` still does not import a native driver. It may describe SQL types and
-the RPC. Drivers live in layers. Client and server orchestrate; they take a
-`Sqlite` service, they do not open files themselves.
+Core does not import a native SQLite driver. Layers provide a `Sqlite` service
+to the client or server runtime. Effect v4 supplies the service, layer, schema,
+and RPC tools. The implementation will follow the repository's Effect guidance
+when it starts.
 
-Examples (`notes-web`, `notes-server`, `notes-mobile`) stay thin consumers.
-They are how we prove the SDK. They are not the SDK.
+A desktop or mobile replica uses a native SQLite file. A browser replica can
+use WASM SQLite on OPFS. An online-only browser can send writes directly to the
+authority without keeping a local replica. A server authority can use a normal
+SQLite file or Durable Object SQLite. Realtime notifications are a later
+transport feature. They may tell a client that a newer sequence exists, but
+clients will still use `pullRecords` to retrieve data.
 
-## Effect
+## What v1 deliberately leaves out
 
-Effect v4. `Context.Service` and `Layer` for `Sqlite`, `ReplicationClient`,
-`ReplicationServer`, clocks, and random ids. Schemas via `effect/unstable/schema`.
-RPC via `effect/unstable/rpc`. Tests via `vite-plus/test` and `Effect.provide`.
-Not `@effect/vitest`. Consult effect-solutions when writing the code. This
-document does not restate those guides.
+Rosher v1 does not try to synchronize raw SQLite files between live replicas,
+solve realtime collaboration, provide CRDTs, carry domain operations, manage
+authentication, or store binary artifacts. It also does not include optional
+per-row compare-and-set yet.
 
-## Hosts
+Those omissions keep the first kernel honest. It proves one SQLite workspace,
+one sequence, idempotent pushes, predictable row-level convergence, and a
+snapshot path for a new replica. If that cannot make a second offline instance
+behave reliably, adding more features will not rescue it.
 
-| Host            | Store                         | Offline | Writer    |
-| --------------- | ----------------------------- | ------- | --------- |
-| Native desktop  | file SQLite                   | yes     | yes       |
-| Native mobile   | file SQLite                   | yes     | yes       |
-| Browser replica | wa-sqlite / OPFS              | yes     | yes       |
-| Browser online  | none; RPC to authority        | no      | yes       |
-| Authority       | file or Durable Object SQLite | n/a     | sequencer |
+## Implementation order
 
-A browser online client is a writer that does not keep `applied_log_seq`
-locally. It still sends `changeGroupId` and receives a receipt. That is how
-a web UI can mutate a workspace another machine will pull. It is not
-offline-first. That is fine.
+This document change implements none of the following.
 
-Realtime push from authority to clients (websocket of `logSeq`) is a later
-layer. v1 is pull/push. Apps may poll.
+The first code slice will use temporary SQLite databases and in-process RPC
+tests. It will register two tables, capture writes, push them to an authority,
+and pull them into a second replica. The tests must prove idempotent retry,
+different-row offline edits, same-row last-write-wins, and acknowledgement
+without a read-back pull.
 
-## Security
+Once that holds, the next slices add paging and compaction, concrete SQLite and
+transport layers, and thin example applications. Artifacts, authentication
+wrappers, and optional row compare-and-set wait until a consumer needs them.
 
-v1 assumes a trusted app on a trusted replica. The authority still must not
-apply a change group for the wrong `workspaceId`. Replica ids are
-identifiers, not credentials. Auth tokens, device grants, and epoch rotation
-belong to the app or a later rosher layer. Do not invent them to start.
-
-## Why this and not the other shapes
-
-**Whole-workspace last-write-wins file or blob.** Simple. Destroys
-multi-writer. Too large for tens of thousands of mutating rows.
-
-**Domain operation log with expected revisions.** This is a product protocol.
-It forces dual heads, read-back, and a conflict that can freeze the
-workspace. Rosher would stop being a sync SDK.
-
-**Opaque records in a non-SQL store.** Cleaner core, worse adoption. The
-first serious app would rebuild the SQL projection layer on top of us.
-
-**CR-SQLite or Electric as the engine.** Possible layers someday. Not the
-core. We would inherit their hosting and conflict model.
-
-**SQLite required, snapshot plus changeset log, server sequences, LWW per
-row, receipt is the ack.** This is v1. It is slightly less romantic than
-"just copy the file," and much more likely to survive a second instance and
-a web writer.
-
-## Implementation slices (not started)
-
-Do not implement these in the same change as this document.
-
-1. **Lock (this file).** Architecture only.
-2. **Kernel, tests only.** In-memory SQLite (or a temp file), register a
-   couple of tables, trigger capture, `pushChanges` / `pullRecords`, receipt
-   without a follow-up pull, two replicas, different-row success, same-row
-   LWW. No example UI.
-3. **Paging and compaction.** Snapshot pages, change pages, log watermark.
-4. **Drivers.** better-sqlite3, wa-sqlite, Durable Object SQL as layers.
-5. **Example notes.** Thin web and server apps that use the kernel. Mobile
-   after the client driver is not desktop-only.
-6. **Artifacts, auth wrappers, optional row CAS.** When an app needs them.
-
-## Open questions
-
-These are not blocked. They are the things we will answer with the first
-consumer, not with more invention.
-
-- Exact change-group and page size numbers after a real workspace is
-  measured.
-- Whether browser online-only is in slice 5 or later.
-- Whether `derived` rebuild is a callback or a SQL trigger the app installs.
-- Whether we keep a client-side `rosher_log` for debugging. Default is no.
-
-When we change a locked decision, we edit this file in the same commit as
-the code.
+When code requires changing one of these decisions, the same commit changes
+this document.
