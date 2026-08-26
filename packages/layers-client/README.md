@@ -1,5 +1,6 @@
 # @rosher/layers-client
 
-Optional client-side storage and transport layers for rosher.
+Client SQLite drivers and transports for rosher.
 
-This package is scaffolded but not implemented yet.
+This package is scaffolded but not implemented yet. See
+[docs/architecture.md](../../docs/architecture.md).
